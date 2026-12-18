@@ -8,8 +8,23 @@ import type { SubscriptionStatus } from "@/lib/webhook-diagnostics";
 import { logger } from "@/server/log";
 import { getSettings, setSetting } from "@/server/settings";
 import { tokenResponseSchema, upsertAccount } from "./account";
-import { IG_AUTHORIZE_URL, IG_LONG_TOKEN_URL, IG_SCOPES, IG_SHORT_TOKEN_URL } from "./constants";
+import {
+  FB_TOKEN_URL,
+  IG_AUTHORIZE_URL,
+  IG_LONG_TOKEN_URL,
+  IG_SCOPES,
+  IG_SHORT_TOKEN_URL,
+  type AuthMode,
+} from "./constants";
 import { GraphApiError, graphId, graphRequest, safeErrorMessage } from "./graph";
+import {
+  buildUnifiedAuthorizeUrl,
+  missingUnifiedPermissions,
+  pickAssignedAccount,
+  type AssignedInstagramAccount,
+} from "./unified";
+
+export { buildUnifiedAuthorizeUrl, missingUnifiedPermissions, pickAssignedAccount };
 
 const log = logger("oauth");
 
@@ -20,6 +35,8 @@ export const OAUTH_CALLBACK_PATH = "/api/instagram/oauth/callback";
 /** Machine-readable failure reasons surfaced to the settings page as `?error=<code>`. */
 export type OAuthErrorCode =
   | "missing_app_credentials"
+  | "missing_config_id"
+  | "no_instagram_account"
   | "access_denied"
   | "invalid_state"
   | "missing_code"
@@ -66,17 +83,41 @@ export function verifyOAuthState(returnedState: string | null, cookieValue: stri
 
 /* ---------------------------------- flow ----------------------------------- */
 
-async function getAppCredentials(): Promise<{ appId: string; appSecret: string }> {
-  const s = await getSettings(["meta.appId", "meta.appSecret"]);
+interface AppCredentials {
+  appId: string;
+  appSecret: string;
+  authMode: AuthMode;
+  configId: string | undefined;
+  preferredUsername: string | undefined;
+}
+
+async function getAppCredentials(): Promise<AppCredentials> {
+  const s = await getSettings([
+    "meta.appId",
+    "meta.appSecret",
+    "meta.authMode",
+    "meta.configId",
+    "meta.igUsername",
+  ]);
   const appId = s["meta.appId"];
   const appSecret = s["meta.appSecret"];
   if (!appId || !appSecret) throw new OAuthFlowError("missing_app_credentials");
-  return { appId, appSecret };
+  return {
+    appId,
+    appSecret,
+    authMode: s["meta.authMode"] ?? "instagram_login",
+    configId: s["meta.configId"],
+    preferredUsername: s["meta.igUsername"],
+  };
 }
 
-/** Builds the Instagram Business Login authorization URL. */
+/** Builds the authorization URL for the configured auth mode. */
 export async function buildAuthorizeUrl(state: string): Promise<string> {
-  const { appId } = await getAppCredentials();
+  const { appId, authMode, configId } = await getAppCredentials();
+  if (authMode === "unified_login") {
+    if (!configId) throw new OAuthFlowError("missing_config_id");
+    return buildUnifiedAuthorizeUrl({ appId, configId, redirectUri: oauthRedirectUri(), state });
+  }
   const url = new URL(IG_AUTHORIZE_URL);
   url.searchParams.set("client_id", appId);
   url.searchParams.set("redirect_uri", oauthRedirectUri());
@@ -115,12 +156,105 @@ export interface ConnectResult {
   subscribed: boolean;
 }
 
+const unifiedPermissionsSchema = z.object({
+  data: z.array(z.object({ permission: z.string(), status: z.string() })).optional(),
+});
+
+const assignedAccountsSchema = z.object({
+  data: z
+    .array(
+      z.object({
+        id: graphId,
+        username: z.string().min(1),
+        name: z.string().optional(),
+        profile_picture_url: z.string().optional(),
+      }),
+    )
+    .optional(),
+});
+
 /**
- * Completes the OAuth flow: code -> short-lived -> long-lived token, fetch profile, store the
- * encrypted token, subscribe the app to `comments` webhooks. Throws {@link OAuthFlowError}.
+ * Unified Login completion: code -> never-expiring system-user token (GET on graph.facebook.com),
+ * verify granted permissions, list the Instagram accounts shared from the business portfolio,
+ * pick one, store the encrypted token. Throws {@link OAuthFlowError}.
+ */
+async function completeUnifiedOAuth(code: string, creds: AppCredentials): Promise<ConnectResult> {
+  let token: z.infer<typeof tokenResponseSchema>;
+  try {
+    token = await graphRequest({
+      path: FB_TOKEN_URL,
+      query: {
+        client_id: creds.appId,
+        client_secret: creds.appSecret,
+        redirect_uri: oauthRedirectUri(),
+        code,
+      },
+      schema: tokenResponseSchema,
+      retries: 0,
+    });
+  } catch (err) {
+    throw new OAuthFlowError("token_exchange_failed", err);
+  }
+
+  let chosen: AssignedInstagramAccount | undefined;
+  try {
+    const perms = await graphRequest({
+      path: "/me/permissions",
+      authMode: "unified_login",
+      accessToken: token.access_token,
+      schema: unifiedPermissionsSchema,
+    });
+    if (missingUnifiedPermissions(perms.data ?? []).length > 0) {
+      throw new OAuthFlowError("missing_permissions");
+    }
+    // Identity of the grant (system user + portfolio); not stored, but a cheap sanity check
+    // that the token really is a Unified Login system-user token.
+    await graphRequest({
+      path: "/me",
+      query: { fields: "id,client_business_id" },
+      authMode: "unified_login",
+      accessToken: token.access_token,
+      schema: z.object({ id: graphId, client_business_id: graphId.optional() }),
+    });
+    const assigned = await graphRequest({
+      path: "/me/assigned_instagram_accounts",
+      query: { fields: "id,username,name,profile_picture_url" },
+      authMode: "unified_login",
+      accessToken: token.access_token,
+      schema: assignedAccountsSchema,
+    });
+    chosen = pickAssignedAccount(assigned.data ?? [], creds.preferredUsername);
+  } catch (err) {
+    if (err instanceof OAuthFlowError) throw err;
+    throw new OAuthFlowError("profile_fetch_failed", err);
+  }
+  if (!chosen) throw new OAuthFlowError("no_instagram_account");
+
+  const account = await upsertAccount({
+    igUserId: chosen.id,
+    authMode: "unified_login",
+    username: chosen.username,
+    name: chosen.name ?? null,
+    profilePictureUrl: chosen.profile_picture_url ?? null,
+    accessToken: token.access_token,
+    // System-user tokens are configured to never expire; keep any expiry Meta reports anyway.
+    expiresInSeconds: token.expires_in ?? null,
+  });
+  log.info("oauth.unified_connected", { username: account.username });
+  const status = await subscribeAndRecord(token.access_token, "connect", "unified_login", account.igUserId);
+  return { account, subscribed: status.ok };
+}
+
+/**
+ * Completes the OAuth flow for the configured auth mode and subscribes webhooks.
+ * Throws {@link OAuthFlowError}.
  */
 export async function completeOAuth(rawCode: string): Promise<ConnectResult> {
-  const { appId, appSecret } = await getAppCredentials();
+  const creds = await getAppCredentials();
+  const { appId, appSecret } = creds;
+  if (creds.authMode === "unified_login") {
+    return completeUnifiedOAuth(rawCode.replace(/#_$/, ""), creds);
+  }
   // Instagram appends `#_` to the code in the redirect; strip it if it leaked into the value.
   const code = rawCode.replace(/#_$/, "");
 
@@ -167,6 +301,7 @@ export async function completeOAuth(rawCode: string): Promise<ConnectResult> {
 
   const account = await upsertAccount({
     igUserId: profile.user_id,
+    authMode: "instagram_login",
     username: profile.username,
     name: profile.name ?? null,
     profilePictureUrl: profile.profile_picture_url ?? null,
@@ -179,8 +314,12 @@ export async function completeOAuth(rawCode: string): Promise<ConnectResult> {
 }
 
 /** Subscribes the app to the account's `comments` and `messaging_postbacks` webhook fields. Returns false on failure. */
-export async function subscribeToWebhooks(accessToken: string): Promise<boolean> {
-  return (await subscribeWithDetails(accessToken)).ok;
+export async function subscribeToWebhooks(
+  accessToken: string,
+  authMode: AuthMode = "instagram_login",
+  igUserId?: string,
+): Promise<boolean> {
+  return (await subscribeWithDetails(accessToken, authMode, igUserId)).ok;
 }
 
 /** Webhook fields we subscribe to: comments (engine) and postbacks (follow gate button). */
@@ -191,16 +330,27 @@ const subscribedAppsSchema = z.object({
 });
 
 /**
- * `POST /me/subscribed_apps?subscribed_fields=comments,messaging_postbacks`, then (best-effort) reads back the
- * subscribed fields. Never throws for Graph API errors; the error text is token-free.
+ * `POST <account>/subscribed_apps?subscribed_fields=comments,messaging_postbacks`, then (best-effort)
+ * reads back the subscribed fields. Legacy Instagram Login addresses the account as `/me`; Unified
+ * Login tokens belong to a system user, so the IG account id is used on graph.facebook.com.
+ * Note: the app-level webhook subscription (object `instagram`, fields `comments`, `messages`,
+ * `messaging_postbacks`, callback URL + verify token) is configured in the Meta dashboard — see
+ * docs/unified-login.md. Never throws for Graph API errors; the error text is token-free.
  */
 export async function subscribeWithDetails(
   accessToken: string,
+  authMode: AuthMode = "instagram_login",
+  igUserId?: string,
 ): Promise<{ ok: boolean; fields?: string[]; error?: string }> {
+  const subscribedAppsPath =
+    authMode === "unified_login" && igUserId
+      ? `/${encodeURIComponent(igUserId)}/subscribed_apps`
+      : "/me/subscribed_apps";
   try {
     const res = await graphRequest({
       method: "POST",
-      path: "/me/subscribed_apps",
+      path: subscribedAppsPath,
+      authMode,
       query: { subscribed_fields: WEBHOOK_SUBSCRIBED_FIELDS },
       accessToken,
       schema: subscribeSchema,
@@ -213,7 +363,8 @@ export async function subscribeWithDetails(
   }
   try {
     const current = await graphRequest({
-      path: "/me/subscribed_apps",
+      path: subscribedAppsPath,
+      authMode,
       accessToken,
       schema: subscribedAppsSchema,
       retries: 0,
@@ -230,8 +381,10 @@ export async function subscribeWithDetails(
 export async function subscribeAndRecord(
   accessToken: string,
   source: SubscriptionStatus["source"],
+  authMode: AuthMode = "instagram_login",
+  igUserId?: string,
 ): Promise<SubscriptionStatus> {
-  const result = await subscribeWithDetails(accessToken);
+  const result = await subscribeWithDetails(accessToken, authMode, igUserId);
   const status: SubscriptionStatus = {
     ok: result.ok,
     at: new Date().toISOString(),

@@ -210,7 +210,7 @@ export async function sendForDelivery(input: SendForDeliveryInput): Promise<Proc
     const publicText = variant ? truncateText(renderTemplate(variant, vars).trim(), COMMENT_MAX_CHARS) : "";
     if (publicText) {
       try {
-        publicReplyId = (await replyToComment(token, commentId, publicText)).id;
+        publicReplyId = (await replyToComment(token, commentId, publicText, account.authMode)).id;
         publicReplyStatus = "sent";
       } catch (err) {
         publicReplyStatus = "failed";
@@ -233,6 +233,7 @@ export async function sendForDelivery(input: SendForDeliveryInput): Promise<Proc
           account.igUserId,
           { comment_id: commentId },
           { text: gateText, button: { title: gate.buttonTitle, payload: followGatePayload(deliveryId) } },
+          account.authMode,
         );
         dmMessageId = dm.messageId;
         dmStatus = "sent";
@@ -260,6 +261,7 @@ export async function sendForDelivery(input: SendForDeliveryInput): Promise<Proc
       try {
         const dm = await sendPrivateReply({
           accessToken: token,
+          authMode: account.authMode,
           igUserId: account.igUserId,
           commentId,
           text: dmText,

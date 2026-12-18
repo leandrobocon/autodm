@@ -32,6 +32,10 @@ const OAUTH_ERRORS: Record<string, string> = {
   access_denied: "Instagram authorization was cancelled.",
   invalid_state: "The connection request expired or was tampered with. Please try again.",
   missing_code: "Instagram didn't return an authorization code. Please try again.",
+  missing_config_id:
+    "Unified Login needs a Config ID. Create the configuration in your Meta app and save its ID above.",
+  no_instagram_account:
+    "No Instagram account was shared. Add the professional account to your business portfolio and share it during login.",
   missing_permissions: "Some permissions were not granted. Allow all requested permissions and try again.",
   token_exchange_failed: "Couldn't exchange the authorization code. Check the App Secret and redirect URI.",
   profile_fetch_failed: "Connected, but couldn't read the account profile. Please try again.",
@@ -113,6 +117,9 @@ export default async function SettingsPage({
           <InstagramTab
             appId={settings["meta.appId"].value ?? ""}
             appSecretConfigured={settings["meta.appSecret"].configured}
+            authMode={settings["meta.authMode"].value ?? "instagram_login"}
+            configId={settings["meta.configId"].value ?? ""}
+            igUsername={settings["meta.igUsername"].value ?? ""}
             account={
               account
                 ? {
@@ -120,6 +127,7 @@ export default async function SettingsPage({
                     name: account.name,
                     profilePictureUrl: account.profilePictureUrl,
                     tokenExpiresAt: account.tokenExpiresAt,
+                    authMode: account.authMode,
                     tokenDaysLeft: account.tokenExpiresAt ? daysUntil(account.tokenExpiresAt) : null,
                   }
                 : null

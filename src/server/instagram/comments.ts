@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import type { AuthMode } from "./constants";
 import { graphId, graphRequest } from "./graph";
 
 /**
@@ -112,6 +113,7 @@ export function nextCommentsCursor(page: CommentsPage, since: Date): string | nu
  */
 export async function fetchRecentComments(params: {
   accessToken: string;
+  authMode?: AuthMode;
   mediaId: string;
   since: Date;
   maxPages?: number;
@@ -123,6 +125,7 @@ export async function fetchRecentComments(params: {
   for (;;) {
     const page: CommentsPage = await graphRequest({
       path: `/${encodeURIComponent(params.mediaId)}/comments`,
+      authMode: params.authMode,
       accessToken: params.accessToken,
       query: { fields: COMMENTS_FIELDS, limit: COMMENTS_PAGE_LIMIT, after: after ?? undefined },
       schema: commentsPageSchema,

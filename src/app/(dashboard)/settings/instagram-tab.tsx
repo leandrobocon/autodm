@@ -27,6 +27,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -60,6 +61,7 @@ type Account = {
   username: string;
   name: string | null;
   profilePictureUrl: string | null;
+  authMode: "instagram_login" | "unified_login";
   tokenExpiresAt: Date | null;
   /** Computed on the server so render stays pure. */
   tokenDaysLeft: number | null;
@@ -76,6 +78,9 @@ export type MetaReviewUrls = {
 export function InstagramTab(props: {
   appId: string;
   appSecretConfigured: boolean;
+  authMode: "instagram_login" | "unified_login";
+  configId: string;
+  igUsername: string;
   account: Account | null;
   webhookUrl: string;
   redirectUri: string;
@@ -86,12 +91,16 @@ export function InstagramTab(props: {
   webhookRequests: WebhookRequestView[];
   subscription: SubscriptionStatus | null;
 }) {
-  const configured = !!props.appId && props.appSecretConfigured;
+  const configured =
+    !!props.appId && props.appSecretConfigured && (props.authMode !== "unified_login" || !!props.configId);
   return (
     <div className="grid max-w-3xl grid-cols-1 gap-6">
       <MetaAppCard
         appId={props.appId}
         secretConfigured={props.appSecretConfigured}
+        authMode={props.authMode}
+        configId={props.configId}
+        igUsername={props.igUsername}
         redirectUri={props.redirectUri}
       />
       <ConnectionCard account={props.account} configured={configured} />
@@ -145,15 +154,22 @@ function CopyField({
 function MetaAppCard({
   appId,
   secretConfigured,
+  authMode,
+  configId,
+  igUsername,
   redirectUri,
 }: {
   appId: string;
   secretConfigured: boolean;
+  authMode: "instagram_login" | "unified_login";
+  configId: string;
+  igUsername: string;
   redirectUri: string;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [values, setValues] = useState({ appId, appSecret: "" });
+  const [values, setValues] = useState({ appId, appSecret: "", authMode, configId, igUsername });
+  const unified = values.authMode === "unified_login";
   const [errors, setErrors] = useState<FieldErrors>({});
 
   return (
@@ -180,10 +196,12 @@ function MetaAppCard({
         <CardHeader>
           <CardTitle>Meta app</CardTitle>
           <CardDescription>
-            From developers.facebook.com → your app → Instagram → API setup with Instagram login.
+            {unified
+              ? "From developers.facebook.com → your app → Use cases → Instagram → API setup with Unified login. New Meta apps only get this flow."
+              : "From developers.facebook.com → your app → Instagram → API setup with Instagram login (existing apps only; new apps use Unified login)."}
           </CardDescription>
           <CardAction>
-            {appId && secretConfigured ? (
+            {appId && secretConfigured && (!unified || values.configId) ? (
               <Badge variant="success">
                 <CheckCircle2 aria-hidden /> Configured
               </Badge>
@@ -197,7 +215,7 @@ function MetaAppCard({
         <CardContent className="grid gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-2">
-              <Label htmlFor="meta-app-id">Instagram App ID</Label>
+              <Label htmlFor="meta-app-id">{unified ? "Meta App ID" : "Instagram App ID"}</Label>
               <Input
                 id="meta-app-id"
                 inputMode="numeric"
@@ -211,7 +229,7 @@ function MetaAppCard({
             </div>
             <div className="grid gap-2">
               <Label htmlFor="meta-app-secret" className="flex items-center gap-2">
-                Instagram App Secret
+                {unified ? "Meta App Secret" : "Instagram App Secret"}
                 {secretConfigured ? (
                   <span className="text-success inline-flex items-center gap-1 text-xs font-normal">
                     <ShieldCheck className="size-3.5" aria-hidden /> stored encrypted
@@ -233,11 +251,73 @@ function MetaAppCard({
               <FieldError id="meta-app-secret-error" errors={errors.appSecret} />
             </div>
           </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="grid gap-2">
+              <Label htmlFor="meta-auth-mode">Login flow</Label>
+              <Select
+                value={values.authMode}
+                onValueChange={(v) =>
+                  setValues((s) => ({ ...s, authMode: v as "instagram_login" | "unified_login" }))
+                }
+              >
+                <SelectTrigger id="meta-auth-mode" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unified_login">Unified login (new Meta apps)</SelectItem>
+                  <SelectItem value="instagram_login">Instagram login (existing apps)</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-muted-foreground text-xs">
+                Apps created recently only offer Unified login in the Meta dashboard.
+              </p>
+            </div>
+            {unified ? (
+              <div className="grid gap-2">
+                <Label htmlFor="meta-config-id">Config ID</Label>
+                <Input
+                  id="meta-config-id"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={values.configId}
+                  onChange={(e) => setValues((v) => ({ ...v, configId: e.target.value }))}
+                  aria-invalid={!!errors.configId}
+                  aria-describedby={errors.configId ? "meta-config-id-error" : "meta-config-id-help"}
+                />
+                <p id="meta-config-id-help" className="text-muted-foreground text-xs">
+                  From your Facebook Login for Business configuration (API setup with Unified login).
+                </p>
+                <FieldError id="meta-config-id-error" errors={errors.configId} />
+              </div>
+            ) : null}
+          </div>
+          {unified ? (
+            <div className="grid gap-2">
+              <Label htmlFor="meta-ig-username">Preferred Instagram username (optional)</Label>
+              <Input
+                id="meta-ig-username"
+                autoComplete="off"
+                placeholder="gitrepo.br"
+                value={values.igUsername}
+                onChange={(e) => setValues((v) => ({ ...v, igUsername: e.target.value }))}
+                aria-invalid={!!errors.igUsername}
+                aria-describedby={errors.igUsername ? "meta-ig-username-error" : "meta-ig-username-help"}
+              />
+              <p id="meta-ig-username-help" className="text-muted-foreground text-xs">
+                Used when the grant shares several accounts; otherwise the first shared account connects.
+              </p>
+              <FieldError id="meta-ig-username-error" errors={errors.igUsername} />
+            </div>
+          ) : null}
           <CopyField
             id="oauth-redirect"
             label="OAuth redirect URI"
             value={redirectUri}
-            help="Add this under “Valid OAuth Redirect URIs” in the Instagram business login settings."
+            help={
+              unified
+                ? "Register this as the redirect URL in API setup with Unified login (and Valid OAuth Redirect URIs)."
+                : "Add this under “Valid OAuth Redirect URIs” in the Instagram business login settings."
+            }
           />
         </CardContent>
         <CardFooter className="justify-end border-t">
@@ -261,7 +341,8 @@ function ConnectionCard({ account, configured }: { account: Account | null; conf
       <CardHeader>
         <CardTitle>Instagram account</CardTitle>
         <CardDescription>
-          A professional (Business or Creator) account. Tokens refresh automatically every day.
+          A professional (Business or Creator) account. Unified Login tokens do not expire; legacy tokens
+          refresh automatically every day.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -285,7 +366,9 @@ function ConnectionCard({ account, configured }: { account: Account | null; conf
                 <p className="text-muted-foreground text-xs">
                   {account.tokenExpiresAt
                     ? `Token valid until ${formatDateTime(account.tokenExpiresAt)}${daysLeft !== null ? ` (${daysLeft} days)` : ""}`
-                    : "Token expiry unknown"}
+                    : account.authMode === "unified_login"
+                      ? "System-user token (no expiry)"
+                      : "Token expiry unknown"}
                 </p>
               </div>
             </div>
@@ -345,7 +428,7 @@ function ConnectionCard({ account, configured }: { account: Account | null; conf
               <p className="font-medium">Not connected</p>
               <p className="text-muted-foreground text-sm">
                 {configured
-                  ? "You'll be sent to Instagram to approve access."
+                  ? "You'll be sent to Meta to approve access."
                   : "Save your Meta app credentials above first."}
               </p>
             </div>
@@ -480,10 +563,12 @@ function WebhookCard({
           </div>
         </div>
         <ol className="text-muted-foreground grid list-decimal gap-1.5 pl-5 text-sm marker:font-medium">
-          <li>In your Meta app open Instagram → API setup with Instagram login → Configure webhooks.</li>
+          <li>In your Meta app open the Instagram use case → Configure webhooks (object: Instagram).</li>
           <li>Paste the callback URL and verify token, then click “Verify and save”.</li>
           <li>
-            Subscribe to the <code className="text-foreground">comments</code> field.
+            Subscribe to the <code className="text-foreground">comments</code>,{" "}
+            <code className="text-foreground">messages</code> and{" "}
+            <code className="text-foreground">messaging_postbacks</code> fields.
           </li>
           <li>
             Connect your account above (this also subscribes it to webhooks), then comment on a post from a{" "}

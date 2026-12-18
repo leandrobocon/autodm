@@ -140,7 +140,12 @@ export async function syncMissedComments(input: {
   const result: SyncMissedResult = { posts: mediaIds.length, checked: 0, added: 0, truncated: 0, failed: 0 };
   for (const mediaId of mediaIds) {
     try {
-      const { comments, truncated } = await fetchRecentComments({ accessToken: token, mediaId, since });
+      const { comments, truncated } = await fetchRecentComments({
+        accessToken: token,
+        authMode: account.authMode,
+        mediaId,
+        since,
+      });
       result.checked += comments.length;
       if (truncated) result.truncated++;
       const missed: MissedCommentInput[] = comments

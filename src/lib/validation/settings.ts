@@ -1,19 +1,46 @@
 import { z } from "zod";
 import { isValidTimeZone } from "@/lib/timezone";
 
-export const metaAppSchema = z.object({
-  appId: z
-    .string()
-    .trim()
-    .regex(/^\d{5,25}$/, "The App ID is a number (5–25 digits)"),
-  /** Write-only: blank keeps the stored secret. */
-  appSecret: z
-    .string()
-    .trim()
-    .refine((v) => v === "" || (v.length >= 16 && v.length <= 128), "The App Secret is 16–128 characters")
-    .optional()
-    .default(""),
-});
+export const metaAppSchema = z
+  .object({
+    appId: z
+      .string()
+      .trim()
+      .regex(/^\d{5,25}$/, "The App ID is a number (5–25 digits)"),
+    /** Write-only: blank keeps the stored secret. */
+    appSecret: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || (v.length >= 16 && v.length <= 128), "The App Secret is 16–128 characters")
+      .optional()
+      .default(""),
+    /** New Meta apps only get Unified Login; existing Instagram Login apps keep the legacy flow. */
+    authMode: z.enum(["instagram_login", "unified_login"]).optional().default("instagram_login"),
+    /** Facebook Login for Business configuration id (required for Unified Login). */
+    configId: z
+      .string()
+      .trim()
+      .refine((v) => v === "" || /^\d{5,25}$/.test(v), "The Config ID is a number (5–25 digits)")
+      .optional()
+      .default(""),
+    /** Preferred account when a Unified Login grant shares several Instagram accounts. */
+    igUsername: z
+      .string()
+      .trim()
+      .transform((v) => v.replace(/^@/, ""))
+      .refine((v) => v === "" || /^[A-Za-z0-9._]{1,30}$/.test(v), "Enter an Instagram username")
+      .optional()
+      .default(""),
+  })
+  .superRefine((v, ctx) => {
+    if (v.authMode === "unified_login" && !v.configId) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["configId"],
+        message: "Unified Login needs the Config ID from your Meta app configuration",
+      });
+    }
+  });
 
 export const processingSchema = z.object({
   mode: z.enum(["webhook", "n8n"]),

@@ -241,4 +241,18 @@ describe("metaAppSchema", () => {
     expect(metaAppSchema.safeParse({ appId: "123456789", appSecret: "short" }).success).toBe(false);
     expect(metaAppSchema.safeParse({ appId: "abc" }).success).toBe(false);
   });
+
+  it("requires a Config ID for Unified Login and normalises the preferred username", () => {
+    expect(
+      metaAppSchema.safeParse({ appId: "123456789", authMode: "unified_login", configId: "" }).success,
+    ).toBe(false);
+    const ok = metaAppSchema.safeParse({
+      appId: "123456789",
+      authMode: "unified_login",
+      configId: "987654321",
+      igUsername: "@gitrepo.br",
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) expect(ok.data.igUsername).toBe("gitrepo.br");
+  });
 });

@@ -17,9 +17,24 @@ import { settings } from "./db/schema";
  * encrypted at rest and never sent to the browser (use `getPublicSettings` for UI).
  */
 export const SETTINGS = {
-  /** Instagram app (Meta developer dashboard -> Instagram -> API setup with Instagram login). */
+  /** Meta app id (Unified Login: the app id at the top of the dashboard; legacy: Instagram app id). */
   "meta.appId": { schema: z.string().regex(/^\d{5,25}$/, "Must be a numeric app id"), secret: false },
   "meta.appSecret": { schema: z.string().min(16).max(128), secret: true },
+  /**
+   * Which login flow "Connect Instagram" uses. New Meta apps only get Unified Login; existing
+   * Instagram Login integrations keep the legacy flow. Default keeps old installs unchanged.
+   */
+  "meta.authMode": { schema: z.enum(["instagram_login", "unified_login"]), secret: false },
+  /** Facebook Login for Business configuration id (Unified Login only). */
+  "meta.configId": { schema: z.string().regex(/^\d{5,25}$/, "Must be a numeric config id"), secret: false },
+  /** Preferred Instagram username when a Unified Login grant shares several accounts. */
+  "meta.igUsername": {
+    schema: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9._]{1,30}$/, "Must be an Instagram username"),
+    secret: false,
+  },
   /** Token Meta echoes back when verifying the webhook subscription. Auto-generated. */
   "webhook.verifyToken": { schema: z.string().min(16).max(128), secret: true },
   /** Result of the last `POST /me/subscribed_apps` (Connect or "Re-subscribe webhooks"). Diagnostics only. */
@@ -54,6 +69,7 @@ export type SettingKey = keyof typeof SETTINGS;
 export type SettingValue<K extends SettingKey> = z.infer<(typeof SETTINGS)[K]["schema"]>;
 
 const DEFAULTS: { [K in SettingKey]?: () => SettingValue<K> } = {
+  "meta.authMode": () => "instagram_login",
   "processing.mode": () => "webhook",
   "processing.enabled": () => true,
   "processing.retentionDays": () => DEFAULT_RETENTION_DAYS,

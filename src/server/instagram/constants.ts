@@ -11,6 +11,38 @@ export const GRAPH_API_VERSION = "v25.0";
 export const GRAPH_HOST = "https://graph.instagram.com";
 export const GRAPH_BASE_URL = `${GRAPH_HOST}/${GRAPH_API_VERSION}`;
 
+/**
+ * How the connected account authenticated.
+ * - `instagram_login`: legacy "Instagram API with Instagram Login" (graph.instagram.com,
+ *   instagram_business_* permissions, 60-day token). Meta no longer offers this setup to new apps,
+ *   but existing integrations keep working.
+ * - `unified_login`: "Instagram API with Unified Login" — Facebook Login for Business with a
+ *   dashboard configuration (`config_id`), graph.facebook.com, instagram_* permissions and a
+ *   business-integration system-user token that need not expire. The only setup new apps get.
+ */
+export type AuthMode = "instagram_login" | "unified_login";
+
+/** Unified Login data/messaging host. */
+export const FB_GRAPH_HOST = "https://graph.facebook.com";
+export const FB_GRAPH_BASE_URL = `${FB_GRAPH_HOST}/${GRAPH_API_VERSION}`;
+
+/** Versioned Graph base URL for an auth mode. */
+export function graphBaseUrl(authMode: AuthMode = "instagram_login"): string {
+  return authMode === "unified_login" ? FB_GRAPH_BASE_URL : GRAPH_BASE_URL;
+}
+
+/** Facebook Login for Business dialog (Unified Login authorization). */
+export const FB_AUTHORIZE_URL = "https://www.facebook.com/dialog/oauth";
+/** Unified Login code -> system-user token exchange (GET). */
+export const FB_TOKEN_URL = `${FB_GRAPH_BASE_URL}/oauth/access_token`;
+
+/** Permissions the Unified Login configuration must carry (no `scope` is sent in the dialog). */
+export const UNIFIED_PERMISSIONS = [
+  "instagram_basic",
+  "instagram_manage_comments",
+  "instagram_manage_messages",
+] as const;
+
 /** Authorization dialog (user-facing). */
 export const IG_AUTHORIZE_URL = "https://www.instagram.com/oauth/authorize";
 /** Code -> short-lived token exchange (note: api.instagram.com, not graph). */

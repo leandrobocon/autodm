@@ -22,7 +22,7 @@ import { AppError } from "@/server/errors";
 import { disconnectAccount, getAccessToken, getActiveAccount } from "@/server/instagram/account";
 import { subscribeAndRecord } from "@/server/instagram/oauth";
 import { logger } from "@/server/log";
-import { ensureVerifyToken, setSetting } from "@/server/settings";
+import { deleteSetting, ensureVerifyToken, setSetting } from "@/server/settings";
 
 const log = logger("settings");
 const authLog = logger("auth");
@@ -89,10 +89,15 @@ export const saveMetaAppAction = authedAction(
   "settings",
   "save_meta_app",
   metaAppSchema,
-  async ({ appId, appSecret }) => {
+  async ({ appId, appSecret, authMode, configId, igUsername }) => {
     await setSetting("meta.appId", appId);
     if (appSecret) await setSetting("meta.appSecret", appSecret);
-    log.info("meta_app.saved", { secretUpdated: !!appSecret });
+    await setSetting("meta.authMode", authMode);
+    if (configId) await setSetting("meta.configId", configId);
+    else await deleteSetting("meta.configId");
+    if (igUsername) await setSetting("meta.igUsername", igUsername);
+    else await deleteSetting("meta.igUsername");
+    log.info("meta_app.saved", { secretUpdated: !!appSecret, authMode });
     revalidatePath("/settings");
     revalidatePath("/dashboard");
     return ok();
@@ -143,7 +148,12 @@ export const resubscribeWebhooksAction = authedAction(
     if (!account || !account.accessTokenEnc) {
       throw new AppError("NOT_CONFIGURED", "Connect an Instagram account first.");
     }
-    const status = await subscribeAndRecord(getAccessToken(account), "manual");
+    const status = await subscribeAndRecord(
+      getAccessToken(account),
+      "manual",
+      account.authMode,
+      account.igUserId,
+    );
     revalidatePath("/settings");
     if (!status.ok) {
       return fail(

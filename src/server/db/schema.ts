@@ -69,13 +69,17 @@ export const apiKeys = pgTable("api_keys", {
 
 /* -------------------------------- instagram ------------------------------- */
 
+/** How an account authenticated; decides the Graph host and token lifecycle. */
+export const instagramAuthMode = pgEnum("instagram_auth_mode", ["instagram_login", "unified_login"]);
+
 export const instagramAccounts = pgTable("instagram_accounts", {
   id: uuid("id").primaryKey().defaultRandom(),
   igUserId: text("ig_user_id").notNull().unique(),
+  authMode: instagramAuthMode("auth_mode").notNull().default("instagram_login"),
   username: text("username").notNull(),
   name: text("name"),
   profilePictureUrl: text("profile_picture_url"),
-  /** Encrypted long-lived Instagram User access token. */
+  /** Encrypted access token (long-lived IG user token, or Unified Login system-user token). */
   accessTokenEnc: text("access_token_enc").notNull(),
   tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
   tokenRefreshedAt: timestamp("token_refreshed_at", { withTimezone: true }),

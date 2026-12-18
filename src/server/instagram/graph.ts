@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { AppError } from "@/server/errors";
 import { logger } from "@/server/log";
-import { GRAPH_BASE_URL } from "./constants";
+import { graphBaseUrl, type AuthMode } from "./constants";
 
 const log = logger("graph");
 
@@ -114,6 +114,8 @@ export interface GraphRequestOptions<T> {
   method?: "GET" | "POST" | "DELETE";
   /** Path relative to the versioned Graph base (e.g. `/me/media`) or an absolute https URL. */
   path: string;
+  /** Which Graph host to call. Defaults to the legacy Instagram Login host. */
+  authMode?: AuthMode;
   /** Sent as the `access_token` query parameter (documented for every IG Login endpoint). */
   accessToken?: string;
   query?: Record<string, QueryValue>;
@@ -142,10 +144,11 @@ function buildUrl(
   path: string,
   query: Record<string, QueryValue> | undefined,
   token: string | undefined,
+  authMode: AuthMode = "instagram_login",
 ): URL {
   const url = /^https:\/\//.test(path)
     ? new URL(path)
-    : new URL(GRAPH_BASE_URL + (path.startsWith("/") ? path : `/${path}`));
+    : new URL(graphBaseUrl(authMode) + (path.startsWith("/") ? path : `/${path}`));
   for (const [k, v] of Object.entries(query ?? {})) {
     if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   }
@@ -177,7 +180,7 @@ export async function graphRequest<T>(opts: GraphRequestOptions<T>): Promise<T> 
   const method = opts.method ?? "GET";
   const retries = Math.max(0, opts.retries ?? 2);
   const idempotent = opts.idempotent ?? method === "GET";
-  const url = buildUrl(opts.path, opts.query, opts.accessToken);
+  const url = buildUrl(opts.path, opts.query, opts.accessToken, opts.authMode);
   // Log-safe identifier: path only, never the query string (it carries the token/secret).
   const logPath = /^https:\/\//.test(opts.path) ? new URL(opts.path).pathname : opts.path;
   const fail = (err: GraphApiError, attempts: number): GraphApiError => {

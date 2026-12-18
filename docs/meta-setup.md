@@ -1,5 +1,10 @@
 # Meta (Instagram) setup guide
 
+> **New Meta app?** Meta no longer offers "API setup with Instagram login" to newly created
+> apps. If your dashboard only shows Unified/Facebook login, follow
+> [unified-login.md](unified-login.md) instead and pick **Unified login** under
+> Settings → Instagram → Login flow. This guide remains for existing Instagram Login apps.
+
 This guide connects your own Instagram account to your own AutoDM deployment. It takes about
 15 minutes and costs nothing. You create **your own Meta app** (nobody else's credentials are shared),
 so you stay in full control of your data.

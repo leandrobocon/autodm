@@ -1,0 +1,2 @@
+CREATE TYPE "public"."instagram_auth_mode" AS ENUM('instagram_login', 'unified_login');--> statement-breakpoint
+ALTER TABLE "instagram_accounts" ADD COLUMN "auth_mode" "instagram_auth_mode" DEFAULT 'instagram_login' NOT NULL;

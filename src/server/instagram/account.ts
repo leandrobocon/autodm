@@ -4,7 +4,7 @@ import { z } from "zod";
 import { decrypt, encrypt } from "@/server/crypto";
 import { db, retryable } from "@/server/db/client";
 import { instagramAccounts, type InstagramAccount } from "@/server/db/schema";
-import { IG_REFRESH_TOKEN_URL } from "./constants";
+import { IG_REFRESH_TOKEN_URL, type AuthMode } from "./constants";
 import { graphId, graphRequest } from "./graph";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -33,6 +33,7 @@ export function getAccessToken(account: Pick<InstagramAccount, "accessTokenEnc">
 
 export interface UpsertAccountInput {
   igUserId: string;
+  authMode?: AuthMode;
   username: string;
   name?: string | null;
   profilePictureUrl?: string | null;
@@ -48,6 +49,7 @@ export async function upsertAccount(input: UpsertAccountInput): Promise<Instagra
   const now = new Date();
   const values = {
     igUserId: input.igUserId,
+    authMode: input.authMode ?? ("instagram_login" as const),
     username: input.username,
     name: input.name ?? null,
     profilePictureUrl: input.profilePictureUrl ?? null,
@@ -81,7 +83,11 @@ export async function disconnectAccount(): Promise<void> {
   try {
     await graphRequest({
       method: "DELETE",
-      path: "/me/subscribed_apps",
+      path:
+        account.authMode === "unified_login"
+          ? `/${encodeURIComponent(account.igUserId)}/subscribed_apps`
+          : "/me/subscribed_apps",
+      authMode: account.authMode,
       accessToken: getAccessToken(account),
       schema: z.unknown(),
       retries: 0,
@@ -143,7 +149,10 @@ export async function listMedia(opts: { limit?: number; after?: string | null } 
   if (!account) throw new Error("No Instagram account connected");
   const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 24), 1), 50);
   const page = await graphRequest({
-    path: "/me/media",
+    // Unified Login tokens belong to a system user, so /me is not the IG account.
+    path:
+      account.authMode === "unified_login" ? `/${encodeURIComponent(account.igUserId)}/media` : "/me/media",
+    authMode: account.authMode,
     accessToken: getAccessToken(account),
     query: {
       fields: "id,caption,media_type,media_product_type,media_url,permalink,thumbnail_url,timestamp",
@@ -189,6 +198,8 @@ export async function refreshTokenIfNeeded(
 ): Promise<RefreshResult> {
   const now = opts.now ?? new Date();
   const expiresAt = account.tokenExpiresAt;
+  // Unified Login system-user tokens are configured to never expire; there is no refresh flow.
+  if (account.authMode === "unified_login") return { refreshed: false, expiresAt };
   const due = !expiresAt || expiresAt.getTime() - now.getTime() < REFRESH_THRESHOLD_DAYS * DAY_MS;
   if (!opts.force && !due) return { refreshed: false, expiresAt };
 

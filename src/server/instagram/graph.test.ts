@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { GRAPH_BASE_URL } from "./constants";
+import { FB_GRAPH_BASE_URL, GRAPH_BASE_URL } from "./constants";
 import { GraphApiError, graphRequest, safeErrorMessage } from "./graph";
 
 type FetchFn = (url: URL, init: RequestInit) => Promise<Response>;
@@ -31,6 +31,21 @@ describe("graphRequest", () => {
     expect(res).toEqual({ id: "1" });
     const url = fetchMock.mock.calls[0]![0];
     expect(url.toString()).toBe(`${GRAPH_BASE_URL}/me?fields=id&access_token=TOKEN`);
+  });
+
+  it("calls graph.facebook.com for Unified Login accounts", async () => {
+    const fetchMock = vi.fn<FetchFn>(async () => json({ id: "1" }));
+    vi.stubGlobal("fetch", fetchMock);
+    await graphRequest({
+      path: "/178/messages",
+      method: "POST",
+      authMode: "unified_login",
+      accessToken: "TOKEN",
+      json: { recipient: { comment_id: "c1" }, message: { text: "hi" } },
+      schema: z.object({ id: z.string() }),
+    });
+    const url = fetchMock.mock.calls[0]![0];
+    expect(url.origin + url.pathname).toBe(`${FB_GRAPH_BASE_URL}/178/messages`);
   });
 
   it("sends form bodies", async () => {

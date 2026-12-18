@@ -1,7 +1,13 @@
 import "server-only";
 import { z } from "zod";
 import { truncateText } from "@/server/engine/template";
-import { BUTTON_TEMPLATE_TEXT_MAX, BUTTON_TITLE_MAX, COMMENT_MAX_CHARS, DM_MAX_CHARS } from "./constants";
+import {
+  BUTTON_TEMPLATE_TEXT_MAX,
+  BUTTON_TITLE_MAX,
+  COMMENT_MAX_CHARS,
+  DM_MAX_CHARS,
+  type AuthMode,
+} from "./constants";
 import { GraphApiError, graphId, graphRequest } from "./graph";
 
 const replySchema = z.object({ id: graphId });
@@ -15,10 +21,12 @@ export async function replyToComment(
   accessToken: string,
   commentId: string,
   message: string,
+  authMode: AuthMode = "instagram_login",
 ): Promise<{ id: string }> {
   return graphRequest({
     method: "POST",
     path: `/${encodeURIComponent(commentId)}/replies`,
+    authMode,
     accessToken,
     form: { message: truncateText(message, COMMENT_MAX_CHARS) },
     schema: replySchema,
@@ -27,6 +35,7 @@ export async function replyToComment(
 
 export interface PrivateReplyInput {
   accessToken: string;
+  authMode?: AuthMode;
   /** Our Instagram professional account id (`user_id` from /me). */
   igUserId: string;
   commentId: string;
@@ -72,10 +81,12 @@ async function sendMessage(
   igUserId: string,
   recipient: MessageRecipient,
   message: unknown,
+  authMode: AuthMode = "instagram_login",
 ) {
   return graphRequest({
     method: "POST",
     path: `/${encodeURIComponent(igUserId)}/messages`,
+    authMode,
     accessToken,
     json: { recipient, message },
     schema: messageSchema,
@@ -121,7 +132,13 @@ export function postbackTemplate(text: string, button: { title: string; payload:
  * we fall back to plain text with the link appended, so the DM is still delivered.
  */
 export async function sendPrivateReply(input: PrivateReplyInput): Promise<PrivateReplyResult> {
-  return sendWithButton(input.accessToken, input.igUserId, { comment_id: input.commentId }, input);
+  return sendWithButton(
+    input.accessToken,
+    input.igUserId,
+    { comment_id: input.commentId },
+    input,
+    input.authMode,
+  );
 }
 
 /**
@@ -133,8 +150,9 @@ export async function sendDirectMessage(
   igUserId: string,
   igsid: string,
   message: { text: string; button?: { title: string; url: string } | null },
+  authMode: AuthMode = "instagram_login",
 ): Promise<PrivateReplyResult> {
-  return sendWithButton(accessToken, igUserId, { id: igsid }, message);
+  return sendWithButton(accessToken, igUserId, { id: igsid }, message, authMode);
 }
 
 async function sendWithButton(
@@ -142,6 +160,7 @@ async function sendWithButton(
   igUserId: string,
   recipient: MessageRecipient,
   input: { text: string; button?: { title: string; url: string } | null },
+  authMode: AuthMode = "instagram_login",
 ): Promise<PrivateReplyResult> {
   const { button } = input;
   const text = truncateText(input.text, DM_MAX_CHARS);
@@ -150,11 +169,23 @@ async function sendWithButton(
     const textChars = Array.from(text).length;
     if (textChars > 0 && textChars <= BUTTON_TEMPLATE_TEXT_MAX) {
       try {
-        const res = await sendMessage(accessToken, igUserId, recipient, webUrlTemplate(text, button));
+        const res = await sendMessage(
+          accessToken,
+          igUserId,
+          recipient,
+          webUrlTemplate(text, button),
+          authMode,
+        );
         return { messageId: res.message_id, format: "button" };
       } catch (err) {
         if (!isTemplateRejection(err)) throw err;
-        const res = await sendMessage(accessToken, igUserId, recipient, { text: textWithLink(text, button) });
+        const res = await sendMessage(
+          accessToken,
+          igUserId,
+          recipient,
+          { text: textWithLink(text, button) },
+          authMode,
+        );
         return {
           messageId: res.message_id,
           format: "text",
@@ -162,11 +193,17 @@ async function sendWithButton(
         };
       }
     }
-    const res = await sendMessage(accessToken, igUserId, recipient, { text: textWithLink(text, button) });
+    const res = await sendMessage(
+      accessToken,
+      igUserId,
+      recipient,
+      { text: textWithLink(text, button) },
+      authMode,
+    );
     return { messageId: res.message_id, format: "text" };
   }
 
-  const res = await sendMessage(accessToken, igUserId, recipient, { text });
+  const res = await sendMessage(accessToken, igUserId, recipient, { text }, authMode);
   return { messageId: res.message_id, format: "text" };
 }
 
@@ -180,14 +217,21 @@ export async function sendPostbackMessage(
   igUserId: string,
   recipient: MessageRecipient,
   input: { text: string; button: { title: string; payload: string } },
+  authMode: AuthMode = "instagram_login",
 ): Promise<PrivateReplyResult> {
   const text = truncateText(input.text, BUTTON_TEMPLATE_TEXT_MAX);
   try {
-    const res = await sendMessage(accessToken, igUserId, recipient, postbackTemplate(text, input.button));
+    const res = await sendMessage(
+      accessToken,
+      igUserId,
+      recipient,
+      postbackTemplate(text, input.button),
+      authMode,
+    );
     return { messageId: res.message_id, format: "button" };
   } catch (err) {
     if (!isTemplateRejection(err)) throw err;
-    const res = await sendMessage(accessToken, igUserId, recipient, { text });
+    const res = await sendMessage(accessToken, igUserId, recipient, { text }, authMode);
     return {
       messageId: res.message_id,
       format: "text",

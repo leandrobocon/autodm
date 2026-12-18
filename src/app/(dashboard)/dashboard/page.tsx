@@ -39,7 +39,10 @@ async function getSetupState(): Promise<SetupState> {
     countCampaigns(),
   ]);
   return {
-    credentials: !!settings["meta.appId"].value && settings["meta.appSecret"].configured,
+    credentials:
+      !!settings["meta.appId"].value &&
+      settings["meta.appSecret"].configured &&
+      (settings["meta.authMode"].value !== "unified_login" || !!settings["meta.configId"].value),
     account: !!account,
     webhook: anyDelivery,
     campaign: campaignCount > 0,

@@ -16,7 +16,11 @@ function setup(over: Partial<FollowGateDeps> = {}, deliveryOver: Record<string, 
   const state: State = { status: "pending" };
   const deps: FollowGateDeps = {
     processingEnabled: vi.fn(async () => true),
-    getAccount: vi.fn(async () => ({ igUserId: OUR, accessTokenEnc: "enc" })),
+    getAccount: vi.fn(async () => ({
+      igUserId: OUR,
+      accessTokenEnc: "enc",
+      authMode: "instagram_login" as const,
+    })),
     getToken: vi.fn(() => "IGTOKEN_fake_123456"),
     getDelivery: vi.fn(async () => ({
       id: DELIVERY,
@@ -80,12 +84,18 @@ describe("handleFollowGatePostback", () => {
   it("following: unlocks and sends the rule's DM with its link once", async () => {
     const { deps, state } = setup();
     await expect(handleFollowGatePostback(tap(), { deps, log: silent })).resolves.toBe("unlocked");
-    expect(deps.isFollowing).toHaveBeenCalledWith("IGTOKEN_fake_123456", "igsid_1");
+    expect(deps.isFollowing).toHaveBeenCalledWith("IGTOKEN_fake_123456", "igsid_1", "instagram_login");
     expect(deps.sendDirect).toHaveBeenCalledTimes(1);
-    expect(deps.sendDirect).toHaveBeenCalledWith("IGTOKEN_fake_123456", OUR, "igsid_1", {
-      text: "Hi alice, the link:",
-      button: { title: "Open", url: "https://example.com/x" },
-    });
+    expect(deps.sendDirect).toHaveBeenCalledWith(
+      "IGTOKEN_fake_123456",
+      OUR,
+      "igsid_1",
+      {
+        text: "Hi alice, the link:",
+        button: { title: "Open", url: "https://example.com/x" },
+      },
+      "instagram_login",
+    );
     expect(deps.recordUnlockedMessage).toHaveBeenCalledWith(DELIVERY, "mid_dm");
     expect(state.status).toBe("unlocked");
     expect(deps.sendPostback).not.toHaveBeenCalled();
@@ -126,10 +136,16 @@ describe("handleFollowGatePostback", () => {
   it("not following: re-sends the retry text with the same postback button", async () => {
     const { deps, state } = setup({ isFollowing: vi.fn(async () => false) });
     await expect(handleFollowGatePostback(tap(), { deps, log: silent })).resolves.toBe("not_following");
-    expect(deps.sendPostback).toHaveBeenCalledWith("IGTOKEN_fake_123456", OUR, "igsid_1", {
-      text: "Not yet alice",
-      button: { title: DEFAULT_FOLLOW_GATE_BUTTON_TITLE, payload: `fg:${DELIVERY}` },
-    });
+    expect(deps.sendPostback).toHaveBeenCalledWith(
+      "IGTOKEN_fake_123456",
+      OUR,
+      "igsid_1",
+      {
+        text: "Not yet alice",
+        button: { title: DEFAULT_FOLLOW_GATE_BUTTON_TITLE, payload: `fg:${DELIVERY}` },
+      },
+      "instagram_login",
+    );
     expect(deps.sendDirect).not.toHaveBeenCalled();
     expect(deps.claimUnlock).not.toHaveBeenCalled();
     expect(state.status).toBe("pending");
