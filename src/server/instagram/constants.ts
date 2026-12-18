@@ -22,9 +22,17 @@ export const GRAPH_BASE_URL = `${GRAPH_HOST}/${GRAPH_API_VERSION}`;
  */
 export type AuthMode = "instagram_login" | "unified_login";
 
+/**
+ * Unified Login Graph version, pinned separately from the legacy Instagram Login version above:
+ * Meta's current Unified Login docs use v27.0 in their examples (token exchange,
+ * `assigned_instagram_accounts`, messaging), while the legacy flow stays on the version it was
+ * built and tested against. Every Unified Login call (authorize token exchange, account lookup,
+ * messaging, comments, follow gate, webhook subscribe) goes through this base URL.
+ */
+export const FB_GRAPH_API_VERSION = "v27.0";
 /** Unified Login data/messaging host. */
 export const FB_GRAPH_HOST = "https://graph.facebook.com";
-export const FB_GRAPH_BASE_URL = `${FB_GRAPH_HOST}/${GRAPH_API_VERSION}`;
+export const FB_GRAPH_BASE_URL = `${FB_GRAPH_HOST}/${FB_GRAPH_API_VERSION}`;
 
 /** Versioned Graph base URL for an auth mode. */
 export function graphBaseUrl(authMode: AuthMode = "instagram_login"): string {

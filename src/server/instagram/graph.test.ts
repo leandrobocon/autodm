@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { FB_GRAPH_BASE_URL, GRAPH_BASE_URL } from "./constants";
+import { FB_GRAPH_BASE_URL, FB_TOKEN_URL, GRAPH_BASE_URL } from "./constants";
 import { GraphApiError, graphRequest, safeErrorMessage } from "./graph";
 
 type FetchFn = (url: URL, init: RequestInit) => Promise<Response>;
@@ -31,6 +31,12 @@ describe("graphRequest", () => {
     expect(res).toEqual({ id: "1" });
     const url = fetchMock.mock.calls[0]![0];
     expect(url.toString()).toBe(`${GRAPH_BASE_URL}/me?fields=id&access_token=TOKEN`);
+  });
+
+  it("pins Unified Login to graph.facebook.com v27.0 and legacy Instagram Login to v25.0", () => {
+    expect(FB_GRAPH_BASE_URL).toBe("https://graph.facebook.com/v27.0");
+    expect(FB_TOKEN_URL).toBe("https://graph.facebook.com/v27.0/oauth/access_token");
+    expect(GRAPH_BASE_URL).toBe("https://graph.instagram.com/v25.0");
   });
 
   it("calls graph.facebook.com for Unified Login accounts", async () => {

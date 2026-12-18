@@ -160,25 +160,40 @@ const unifiedPermissionsSchema = z.object({
   data: z.array(z.object({ permission: z.string(), status: z.string() })).optional(),
 });
 
+/**
+ * Only the fields Meta documents for `assigned_instagram_accounts` (`id`, `username`). Asking for
+ * undocumented fields (`name`, `profile_picture_url`) can fail the whole call with (#100); the
+ * display profile is fetched separately, best-effort, once an account is chosen.
+ */
 const assignedAccountsSchema = z.object({
-  data: z
-    .array(
-      z.object({
-        id: graphId,
-        username: z.string().min(1),
-        name: z.string().optional(),
-        profile_picture_url: z.string().optional(),
-      }),
-    )
-    .optional(),
+  data: z.array(z.object({ id: graphId, username: z.string().min(1) })).optional(),
+});
+
+const unifiedProfileSchema = z.object({
+  username: z.string().min(1).optional(),
+  name: z.string().optional(),
+  profile_picture_url: z.string().optional(),
 });
 
 /**
  * Unified Login completion: code -> never-expiring system-user token (GET on graph.facebook.com),
- * verify granted permissions, list the Instagram accounts shared from the business portfolio,
- * pick one, store the encrypted token. Throws {@link OAuthFlowError}.
+ * list the Instagram accounts shared from the business portfolio, pick one, store the encrypted
+ * token. Throws {@link OAuthFlowError}.
+ *
+ * Only the token exchange and the assigned-accounts lookup are essential. A business-integration
+ * system-user (BISU) token is not a user token, and Meta does not guarantee the user-token
+ * introspection endpoints (`/me/permissions`, `/me`) for it — so those are best-effort: when they
+ * answer, missing permissions still fail the connect; when they error (or answer empty), we log a
+ * safe warning and continue to the lookup that actually decides the connection.
  */
 async function completeUnifiedOAuth(code: string, creds: AppCredentials): Promise<ConnectResult> {
+  /** Safe per-stage diagnostics (Graph code/subcode/trace via toSafeString; never token/secret). */
+  const logStepFailure = (stage: string, err: unknown, accessToken?: string) =>
+    log.warn("oauth.unified_step_failed", {
+      stage,
+      err: safeErrorMessage(err, [accessToken, creds.appSecret]),
+    });
+
   let token: z.infer<typeof tokenResponseSchema>;
   try {
     token = await graphRequest({
@@ -193,50 +208,82 @@ async function completeUnifiedOAuth(code: string, creds: AppCredentials): Promis
       retries: 0,
     });
   } catch (err) {
+    logStepFailure("token_exchange", err);
     throw new OAuthFlowError("token_exchange_failed", err);
   }
+  const accessToken = token.access_token;
 
-  let chosen: AssignedInstagramAccount | undefined;
   try {
     const perms = await graphRequest({
       path: "/me/permissions",
       authMode: "unified_login",
-      accessToken: token.access_token,
+      accessToken,
       schema: unifiedPermissionsSchema,
+      retries: 0,
     });
-    if (missingUnifiedPermissions(perms.data ?? []).length > 0) {
+    // Enforce only on a non-empty answer: an empty list from a BISU token means "not supported
+    // here", not "nothing granted" — the dashboard configuration carries the permissions.
+    if (perms.data && perms.data.length > 0 && missingUnifiedPermissions(perms.data).length > 0) {
       throw new OAuthFlowError("missing_permissions");
     }
-    // Identity of the grant (system user + portfolio); not stored, but a cheap sanity check
-    // that the token really is a Unified Login system-user token.
+  } catch (err) {
+    if (err instanceof OAuthFlowError) throw err;
+    logStepFailure("permissions", err, accessToken);
+  }
+
+  // Identity of the grant (system user + portfolio); not stored. Best-effort sanity check only —
+  // the assigned-accounts lookup below is what proves the token works.
+  try {
     await graphRequest({
       path: "/me",
       query: { fields: "id,client_business_id" },
       authMode: "unified_login",
-      accessToken: token.access_token,
+      accessToken,
       schema: z.object({ id: graphId, client_business_id: graphId.optional() }),
+      retries: 0,
     });
+  } catch (err) {
+    logStepFailure("identity", err, accessToken);
+  }
+
+  let chosen: AssignedInstagramAccount | undefined;
+  try {
     const assigned = await graphRequest({
       path: "/me/assigned_instagram_accounts",
-      query: { fields: "id,username,name,profile_picture_url" },
+      query: { fields: "id,username" },
       authMode: "unified_login",
-      accessToken: token.access_token,
+      accessToken,
       schema: assignedAccountsSchema,
     });
     chosen = pickAssignedAccount(assigned.data ?? [], creds.preferredUsername);
   } catch (err) {
-    if (err instanceof OAuthFlowError) throw err;
+    logStepFailure("assigned_instagram_accounts", err, accessToken);
     throw new OAuthFlowError("profile_fetch_failed", err);
   }
   if (!chosen) throw new OAuthFlowError("no_instagram_account");
 
+  // Display profile (name/avatar) is cosmetic: fetch best-effort, never block the connection.
+  let profile: z.infer<typeof unifiedProfileSchema> = {};
+  try {
+    profile = await graphRequest({
+      path: `/${encodeURIComponent(chosen.id)}`,
+      query: { fields: "username,name,profile_picture_url" },
+      authMode: "unified_login",
+      accessToken,
+      schema: unifiedProfileSchema,
+      retries: 0,
+    });
+  } catch (err) {
+    logStepFailure("profile", err, accessToken);
+  }
+
   const account = await upsertAccount({
     igUserId: chosen.id,
     authMode: "unified_login",
-    username: chosen.username,
-    name: chosen.name ?? null,
-    profilePictureUrl: chosen.profile_picture_url ?? null,
-    accessToken: token.access_token,
+    username: profile.username ?? chosen.username,
+    name: profile.name ?? null,
+    profilePictureUrl: profile.profile_picture_url ?? null,
+    accessToken,
     // System-user tokens are configured to never expire; keep any expiry Meta reports anyway.
     expiresInSeconds: token.expires_in ?? null,
   });
